@@ -1,6 +1,7 @@
 use core::time::Duration;
 
 use crate::backoff::BackoffBuilder;
+use crate::backoff::saturating_mul;
 
 /// ExponentialBuilder is used to construct an [`ExponentialBackoff`] that offers delays with exponential retries.
 ///
@@ -256,11 +257,6 @@ impl Iterator for ExponentialBackoff {
 
         Some(tmp_cur)
     }
-}
-
-#[inline]
-pub(crate) fn saturating_mul(d: Duration, rhs: f32) -> Duration {
-    Duration::try_from_secs_f32(rhs * d.as_secs_f32()).unwrap_or(Duration::MAX)
 }
 
 #[cfg(test)]
