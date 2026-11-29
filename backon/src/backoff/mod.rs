@@ -19,6 +19,7 @@ pub use exponential::ExponentialBuilder;
 #[cfg(not(feature = "std"))]
 const RANDOM_SEED: u64 = 0x6261636b6f6e;
 
+/// Multiplies in `f32`; `Duration::mul_f32` widens to `f64`, which needs soft-float on Cortex-M.
 #[inline]
 pub(crate) fn saturating_mul(d: Duration, rhs: f32) -> Duration {
     Duration::try_from_secs_f32(rhs * d.as_secs_f32()).unwrap_or(Duration::MAX)

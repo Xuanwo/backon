@@ -237,7 +237,7 @@ impl Iterator for ExponentialBackoff {
         let current_delay = tmp_cur;
         // If jitter is enabled, add random jitter based on min delay.
         if self.jitter {
-            tmp_cur = tmp_cur.saturating_add(tmp_cur.mul_f32(self.rng.f32()));
+            tmp_cur = tmp_cur.saturating_add(saturating_mul(tmp_cur, self.rng.f32()));
         }
 
         // Check if adding the current delay would exceed the total delay limit.
@@ -468,6 +468,21 @@ mod tests {
         }
         assert_ne!(first, second);
         assert_eq!(None, exp.next());
+    }
+
+    #[test]
+    fn test_exponential_jitter_saturates_at_duration_max() {
+        let mut exp = ExponentialBuilder::new()
+            .with_min_delay(Duration::MAX)
+            .without_max_delay()
+            .with_max_times(3)
+            .with_jitter()
+            .with_jitter_seed(7)
+            .build();
+
+        for _ in 0..3 {
+            assert_eq!(Some(Duration::MAX), exp.next());
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use core::time::Duration;
 
 use crate::backoff::BackoffBuilder;
+use crate::backoff::saturating_mul;
 
 /// ConstantBuilder is used to create a [`ConstantBackoff`], providing a steady delay with a fixed number of retries.
 ///
@@ -148,7 +149,7 @@ impl Iterator for ConstantBackoff {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut delay = || match self.jitter {
-            true => self.delay + self.delay.mul_f32(self.rng.f32()),
+            true => self.delay + saturating_mul(self.delay, self.rng.f32()),
             false => self.delay,
         };
         match self.max_times {
