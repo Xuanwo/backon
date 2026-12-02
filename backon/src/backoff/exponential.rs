@@ -139,7 +139,9 @@ impl ExponentialBuilder {
     /// Set the total delay for the backoff.
     ///
     /// The backoff will stop yielding sleep durations once the cumulative sleep time
-    /// plus the next sleep duration would exceed `total_delay`.
+    /// plus the next sleep duration would exceed `total_delay`. A duration that fits
+    /// the remaining budget exactly is still yielded; a rejected duration exhausts
+    /// the budget permanently.
     pub const fn with_total_delay(mut self, total_delay: Option<Duration>) -> Self {
         self.total_delay = total_delay;
         self
@@ -170,8 +172,8 @@ impl BackoffBuilder for ExponentialBuilder {
 
             current_delay: None,
             attempts: 0,
-            cumulative_delay: Duration::ZERO,
-            total_delay: self.total_delay,
+            remaining_delay: self.total_delay,
+            budget_exhausted: false,
         }
     }
 }
@@ -196,17 +198,22 @@ pub struct ExponentialBackoff {
     min_delay: Duration,
     max_delay: Option<Duration>,
     max_times: Option<usize>,
-    total_delay: Option<Duration>,
+    remaining_delay: Option<Duration>,
 
     current_delay: Option<Duration>,
-    cumulative_delay: Duration,
     attempts: usize,
+    budget_exhausted: bool,
 }
 
 impl Iterator for ExponentialBackoff {
     type Item = Duration;
 
     fn next(&mut self) -> Option<Self::Item> {
+        // A rejected candidate exhausts the budget permanently. Later jittered
+        // candidates may be smaller, but they must not revive the backoff.
+        if self.budget_exhausted {
+            return None;
+        }
         if self.attempts >= self.max_times.unwrap_or(usize::MAX) {
             return None;
         }
@@ -240,17 +247,15 @@ impl Iterator for ExponentialBackoff {
             tmp_cur = tmp_cur.saturating_add(saturating_mul(tmp_cur, self.rng.f32()));
         }
 
-        // Check if adding the current delay would exceed the total delay limit.
-        let total_delay_check = self
-            .total_delay
-            .is_none_or(|total| self.cumulative_delay + tmp_cur <= total);
-
-        if !total_delay_check {
-            return None;
-        }
-
-        if self.total_delay.is_some() {
-            self.cumulative_delay = self.cumulative_delay.saturating_add(tmp_cur);
+        // Reject the delay if it would exceed the remaining budget. Working with
+        // the remaining budget instead of a cumulative sum keeps this check free
+        // of overflow: the subtraction below is safe because `tmp_cur <= remaining`.
+        if let Some(remaining) = self.remaining_delay {
+            if tmp_cur > remaining {
+                self.budget_exhausted = true;
+                return None;
+            }
+            self.remaining_delay = Some(remaining - tmp_cur);
         }
 
         self.current_delay = Some(current_delay);
@@ -261,6 +266,8 @@ impl Iterator for ExponentialBackoff {
 
 #[cfg(test)]
 mod tests {
+    extern crate alloc;
+
     use core::time::Duration;
 
     #[cfg(target_family = "wasm")]
@@ -340,6 +347,111 @@ mod tests {
         assert_eq!(Some(Duration::from_secs(1)), exp.next());
         assert_eq!(Some(Duration::from_secs(1)), exp.next());
         assert_eq!(None, exp.next());
+    }
+
+    #[test]
+    fn test_exponential_total_delay_exhaustion_is_terminal() {
+        let builder = ExponentialBuilder::new()
+            .with_min_delay(Duration::from_secs(1))
+            .with_max_delay(Duration::from_secs(1))
+            .with_jitter()
+            .with_jitter_seed(0);
+
+        // The base delay stays at 1s here, so these are the first two jittered
+        // candidates a capped backoff would compute.
+        let mut unlimited = builder.with_max_times(2).build();
+        let first = unlimited.next().expect("first candidate");
+        let second = unlimited.next().expect("second candidate");
+        assert!(first > second, "seed must draw a smaller second candidate");
+
+        // The first candidate exceeds the budget; the second would fit exactly.
+        // A rejected budget must stay exhausted instead of yielding that candidate.
+        let mut capped = builder.with_total_delay(Some(second)).build();
+        assert_eq!(capped.next(), None);
+        assert_eq!(capped.next(), None, "budget exhaustion must be terminal");
+    }
+
+    #[test]
+    fn test_exponential_total_delay_rejects_overflowing_sum() {
+        let delay = Duration::MAX / 2 + Duration::from_nanos(1);
+        let mut exp = ExponentialBuilder::new()
+            .with_min_delay(delay)
+            .without_max_delay()
+            .with_total_delay(Some(Duration::MAX))
+            .with_max_times(3)
+            .build();
+
+        assert_eq!(exp.next(), Some(delay));
+        assert_eq!(exp.next(), None);
+        assert_eq!(exp.next(), None, "rejected budget must stay exhausted");
+    }
+
+    #[test]
+    fn test_exponential_total_delay_accepts_exact_fit_at_duration_max() {
+        let mut exp = ExponentialBuilder::new()
+            .with_min_delay(Duration::MAX)
+            .without_max_delay()
+            .with_total_delay(Some(Duration::MAX))
+            .with_max_times(2)
+            .build();
+
+        assert_eq!(exp.next(), Some(Duration::MAX));
+        assert_eq!(exp.next(), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn test_exponential_total_delay_adjust_does_not_reactivate() {
+        use alloc::vec::Vec;
+
+        use crate::Retryable;
+
+        let builder = ExponentialBuilder::new()
+            .with_min_delay(Duration::from_secs(1))
+            .with_max_delay(Duration::from_secs(1))
+            .with_jitter()
+            .with_jitter_seed(0);
+
+        let mut unlimited = builder.with_max_times(2).build();
+        let first = unlimited.next().expect("first candidate");
+        let second = unlimited.next().expect("second candidate");
+        assert!(first > second, "seed must draw a smaller second candidate");
+
+        let mut candidates = Vec::new();
+        let result = (|| async { Err::<(), _>("retry") })
+            .retry(builder.with_total_delay(Some(second)))
+            .sleep(|_| core::future::ready(()))
+            .adjust(|_, candidate| {
+                candidates.push(candidate);
+                if candidates.len() == 1 {
+                    Some(Duration::ZERO)
+                } else {
+                    candidate
+                }
+            })
+            .await;
+
+        assert_eq!(result, Err("retry"));
+        assert_eq!(candidates, [None, None]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn test_exponential_total_delay_overflow_stops_in_retry() {
+        use crate::Retryable;
+
+        let delay = Duration::MAX / 2 + Duration::from_nanos(1);
+        let result = (|| async { Err::<(), _>("retry") })
+            .retry(
+                ExponentialBuilder::new()
+                    .with_min_delay(delay)
+                    .without_max_delay()
+                    .with_total_delay(Some(Duration::MAX)),
+            )
+            .sleep(|_| core::future::ready(()))
+            .await;
+
+        assert_eq!(result, Err("retry"));
     }
 
     #[test]
