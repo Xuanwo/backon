@@ -9,6 +9,9 @@ pub mod closure {}
 #[doc = include_str!("inside_mut_self.md")]
 pub mod inside_mut_self {}
 
+#[doc = include_str!("no_std.md")]
+pub mod no_std {}
+
 #[doc = include_str!("sqlx.md")]
 pub mod sqlx {}
 

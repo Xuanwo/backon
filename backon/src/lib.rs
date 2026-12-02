@@ -37,7 +37,7 @@
 //!
 //! ## Default Sleeper
 //!
-//! Currently, BackON has 3 built-in Sleeper implementations for different
+//! Currently, BackON has 5 built-in Sleeper implementations for different
 //! environments, they are gated under their own features, which are enabled
 //! by default:
 //!
@@ -46,11 +46,14 @@
 //! | [`TokioSleeper`]        | tokio-sleep         |  non-wasm   |  Yes          |
 //! | [`GlooTimersSleep`]     | gloo-timers-sleep   |    wasm     |  Yes          |
 //! | [`FuturesTimerSleeper`] | futures-timer-sleep |wasm/non-wasm|  Yes          |
-//! | [`EmbassySleep`]        | embassy-sleep       |   no_std    |  Yes          |
+//! | [`EmbassySleeper`]      | embassy-sleep       |   no_std    |  Yes          |
 //! | [`StdSleeper`]          | std-blocking-sleep  |    std      |  No           |
 //!
 //! The Tokio examples pass `tokio::time::sleep` explicitly so they also work
 //! without the `tokio-sleep` feature.
+//!
+//! See [`docs::examples::no_std`] for a complete `no_std` example that selects
+//! an `embassy-time` time driver and uses [`EmbassySleeper`].
 //!
 //! ## Custom Sleeper
 //!
