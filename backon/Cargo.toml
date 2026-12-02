@@ -57,6 +57,11 @@ tokio = { version = "1", features = [
 wasm-bindgen-test = "0.3"
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# Host tests need a timer driver and a self-contained timer queue. The std driver
+# provides the former, and generic-queue-64 avoids the executor timer queue hook
+# that a library test binary does not provide. Embedded users still choose their
+# own driver through their HAL, so neither stays in the library dependency.
+embassy-time = { version = "0.5", features = ["std", "generic-queue-64"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = [
   "time",

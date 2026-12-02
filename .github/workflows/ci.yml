@@ -25,6 +25,10 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+      - name: Check embedded embassy-sleep build
+        run: |
+          rustup target add thumbv6m-none-eabi
+          cargo check -p backon --no-default-features --features embassy-sleep --target thumbv6m-none-eabi
 
   msrv-check:
     runs-on: ubuntu-latest
@@ -45,7 +49,7 @@ jobs:
         os:
           - ubuntu-latest
           - macos-latest
-    #          - windows-latest
+          - windows-latest
     steps:
       - uses: actions/checkout@v7
       - name: Test
@@ -56,17 +60,6 @@ jobs:
       - name: Test blocking-only features
         if: matrix.os == 'ubuntu-latest'
         run: cargo test -p backon --no-default-features --features std-blocking-sleep
-
-  # windows failed to run the test with embassy-sleep enabled.
-  unit-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Test
-        run: cargo test --workspace
-        env:
-          RUST_LOG: DEBUG
-          RUST_BACKTRACE: full
 
   nightly-unit:
     runs-on: ubuntu-latest
