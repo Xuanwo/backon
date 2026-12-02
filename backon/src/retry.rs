@@ -199,6 +199,9 @@ where
     ///
     /// When a retry happens, the input function will be invoked with the error and the sleep duration before pausing.
     ///
+    /// Since the callback only runs before a retry, a counter incremented inside it can be read after
+    /// the retry succeeds to tell a first-attempt success from a success after one or more retries.
+    ///
     /// If not specified, this operation does nothing.
     ///
     /// # Examples
@@ -219,14 +222,22 @@ where
     ///
     /// #[tokio::main(flavor = "current_thread")]
     /// async fn main() -> Result<()> {
+    ///     let mut retries = 0;
+    ///
     ///     let content = fetch
     ///         .retry(ExponentialBuilder::default())
     ///         .sleep(tokio::time::sleep)
     ///         .notify(|err: &anyhow::Error, dur: Duration| {
+    ///             retries += 1;
     ///             println!("retrying error {:?} with sleeping {:?}", err, dur);
     ///         })
     ///         .await?;
-    ///     println!("fetch succeeded: {}", content);
+    ///
+    ///     if retries == 0 {
+    ///         println!("fetch succeeded without retries: {}", content);
+    ///     } else {
+    ///         println!("fetch succeeded after {} retries: {}", retries, content);
+    ///     }
     ///
     ///     Ok(())
     /// }
