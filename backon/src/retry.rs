@@ -307,6 +307,9 @@ where
     ///         .retry(ExponentialBuilder::default())
     ///         .sleep(tokio::time::sleep)
     ///         .adjust(|err, dur| {
+    ///             // `None` means the backoff is exhausted. Return `None` as well so a
+    ///             // server hint cannot create retries beyond the configured limit.
+    ///             let dur = dur?;
     ///             match err.downcast_ref::<HttpError>() {
     ///                 Some(v) => {
     ///                     if let Some(retry_after) = v.headers.get("Retry-After") {
@@ -315,10 +318,10 @@ where
     ///                         let retry_after = retry_after.parse::<u64>().unwrap_or(0);
     ///                         Some(Duration::from_secs(retry_after))
     ///                     } else {
-    ///                         dur
+    ///                         Some(dur)
     ///                     }
     ///                 }
-    ///                 None => dur,
+    ///                 None => Some(dur),
     ///             }
     ///         })
     ///         .await?;
@@ -572,5 +575,104 @@ mod custom_sleeper_tests {
 
         assert!(result.is_err());
         assert_eq!("test_query meets error", result.unwrap_err().to_string());
+    }
+}
+
+#[cfg(test)]
+mod adjust_tests {
+    extern crate alloc;
+
+    use alloc::vec::Vec;
+    use core::sync::atomic::AtomicUsize;
+    use core::sync::atomic::Ordering;
+    use core::time::Duration;
+
+    #[cfg(not(target_family = "wasm"))]
+    use tokio::test;
+    #[cfg(target_family = "wasm")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    use crate::ExponentialBuilder;
+    use crate::Retryable;
+
+    #[derive(Debug)]
+    struct HttpError {
+        retry_after: Option<u64>,
+    }
+
+    impl core::fmt::Display for HttpError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            write!(f, "http error")
+        }
+    }
+
+    impl core::error::Error for HttpError {}
+
+    /// Mirrors the `Retry-After` adjust closure in `docs/examples/retry_after.md`
+    /// and in the [`Retry::adjust`] docs.
+    fn adjust_retry_after(err: &anyhow::Error, dur: Option<Duration>) -> Option<Duration> {
+        // `None` means the backoff is exhausted. Return `None` as well so a
+        // server hint cannot create retries beyond the configured limit.
+        let dur = dur?;
+        match err.downcast_ref::<HttpError>() {
+            Some(v) => match v.retry_after {
+                Some(retry_after) => Some(Duration::from_secs(retry_after)),
+                None => Some(dur),
+            },
+            None => Some(dur),
+        }
+    }
+
+    async fn http_error(error_times: &AtomicUsize) -> anyhow::Result<()> {
+        error_times.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow::Error::new(HttpError {
+            retry_after: Some(7),
+        }))
+    }
+
+    #[test]
+    async fn test_retry_after_hint_adjusts_candidate_retry() {
+        let error_times = AtomicUsize::new(0);
+        let mut notified = Vec::new();
+
+        let result = (|| http_error(&error_times))
+            .retry(
+                ExponentialBuilder::default()
+                    .with_min_delay(Duration::from_millis(1))
+                    .with_max_times(1),
+            )
+            // Bound the run so a revived backoff fails the assertion instead of hanging.
+            .when(|_| error_times.load(Ordering::SeqCst) < 5)
+            .sleep(|_| core::future::ready(()))
+            .notify(|_, dur| notified.push(dur))
+            .adjust(adjust_retry_after)
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(error_times.load(Ordering::SeqCst), 2);
+        // The hint replaces the 1ms candidate on the only retry.
+        assert_eq!(notified, [Duration::from_secs(7)]);
+    }
+
+    #[test]
+    async fn test_retry_after_hint_does_not_bypass_exhaustion() {
+        let error_times = AtomicUsize::new(0);
+
+        let result = (|| http_error(&error_times))
+            .retry(
+                ExponentialBuilder::default()
+                    .with_min_delay(Duration::from_millis(1))
+                    .with_max_times(1),
+            )
+            // Bound the run so a revived backoff fails the assertion instead of hanging.
+            .when(|_| error_times.load(Ordering::SeqCst) < 5)
+            .sleep(|_| core::future::ready(()))
+            .adjust(adjust_retry_after)
+            .await;
+
+        assert!(result.is_err());
+        // One initial attempt plus one retry. The hint present on the error
+        // must not create retries after the backoff reports exhaustion.
+        assert_eq!(error_times.load(Ordering::SeqCst), 2);
     }
 }

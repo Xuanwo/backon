@@ -42,6 +42,9 @@ async fn main() -> Result<()> {
         .retry(ExponentialBuilder::default())
         .sleep(tokio::time::sleep)
         .adjust(|err, dur| {
+            // `None` means the backoff is exhausted. Return `None` as well so a
+            // server hint cannot create retries beyond the configured limit.
+            let dur = dur?;
             match err.downcast_ref::<HttpError>() {
                 Some(v) => {
                     if let Some(retry_after) = v.headers.get("Retry-After") {
@@ -50,10 +53,10 @@ async fn main() -> Result<()> {
                         let retry_after = retry_after.parse::<u64>().unwrap_or(0);
                         Some(Duration::from_secs(retry_after))
                     } else {
-                        dur
+                        Some(dur)
                     }
                 }
-                None => dur,
+                None => Some(dur),
             }
         })
         .await?;
