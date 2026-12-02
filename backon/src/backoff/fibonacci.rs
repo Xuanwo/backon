@@ -68,7 +68,7 @@ impl FibonacciBuilder {
 
     /// Set the jitter for the backoff.
     ///
-    /// When jitter is enabled, FibonacciBackoff will add a random jitter between `(0, current_delay)` to the delay.
+    /// When jitter is enabled, [`FibonacciBackoff`] will add a random jitter within `(0, current_delay)` of the delay.
     pub const fn with_jitter(mut self) -> Self {
         self.jitter = true;
         self
@@ -86,9 +86,10 @@ impl FibonacciBuilder {
         self
     }
 
-    /// Set the maximum delay for the current backoff.
+    /// Set the maximum base delay for the backoff.
     ///
-    /// The delay will not increase if the current delay exceeds the maximum delay.
+    /// The base delay is capped before jitter is added. With jitter enabled,
+    /// the returned delay may exceed this value.
     pub const fn with_max_delay(mut self, max_delay: Duration) -> Self {
         self.max_delay = Some(max_delay);
         self
@@ -214,7 +215,7 @@ impl Iterator for FibonacciBackoff {
                 let mut next = self.min_delay;
                 self.current_delay = Some(next);
 
-                // If jitter is enabled, add random jitter based on min delay.
+                // If jitter is enabled, add random jitter based on the base delay.
                 if self.jitter {
                     next = next.saturating_add(saturating_mul(next, self.rng.f32()));
                 }
@@ -240,9 +241,9 @@ impl Iterator for FibonacciBackoff {
                 }
                 self.current_delay = Some(next);
 
-                // If jitter is enabled, add random jitter based on min delay.
+                // If jitter is enabled, add random jitter based on the base delay.
                 if self.jitter {
-                    next = next.saturating_add(saturating_mul(self.min_delay, self.rng.f32()));
+                    next = next.saturating_add(saturating_mul(next, self.rng.f32()));
                 }
 
                 next
@@ -298,22 +299,100 @@ mod tests {
     }
 
     #[test]
-    fn test_fibonacci_jitter() {
-        let mut fib = FibonacciBuilder::default().with_jitter().build();
+    fn test_fibonacci_jitter_scales_with_current_delay() {
+        let min_delay = Duration::from_millis(100);
+        let mut fib = FibonacciBuilder::new()
+            .with_min_delay(min_delay)
+            .with_max_delay(Duration::from_secs(60))
+            .with_max_times(4)
+            .with_jitter()
+            .with_jitter_seed(7)
+            .build();
 
-        let v = fib.next().expect("value must valid");
-        assert!(v >= Duration::from_secs(1), "current: {v:?}");
-        assert!(v < Duration::from_secs(2), "current: {v:?}");
+        let first = fib.next().expect("first retry");
+        assert!(
+            first >= min_delay && first < min_delay * 2,
+            "current: {first:?}"
+        );
 
-        let v = fib.next().expect("value must valid");
-        assert!(v >= Duration::from_secs(1), "current: {v:?}");
-        assert!(v < Duration::from_secs(2), "current: {v:?}");
+        let second = fib.next().expect("second retry");
+        assert!(
+            second >= min_delay && second < min_delay * 2,
+            "current: {second:?}"
+        );
 
-        let v = fib.next().expect("value must valid");
-        assert!(v >= Duration::from_secs(2), "current: {v:?}");
-        assert!(v < Duration::from_secs(3), "current: {v:?}");
+        // The third candidate has a 200 ms base. Seed 7 draws about 144 ms of
+        // jitter, so a min_delay-based jitter cannot produce this delay.
+        let third = fib.next().expect("third retry");
+        assert!(third > Duration::from_millis(300), "current: {third:?}");
+        assert!(third < Duration::from_millis(400), "current: {third:?}");
 
-        assert_eq!(None, fib.next());
+        let fourth = fib.next().expect("fourth retry");
+        assert!(fourth > Duration::from_millis(400), "current: {fourth:?}");
+        assert!(fourth < Duration::from_millis(600), "current: {fourth:?}");
+    }
+
+    #[test]
+    fn test_fibonacci_jitter_uses_capped_base() {
+        let min_delay = Duration::from_secs(1);
+        let max_delay = Duration::from_secs(2);
+        let mut fib = FibonacciBuilder::new()
+            .with_min_delay(min_delay)
+            .with_max_delay(max_delay)
+            .with_max_times(7)
+            .with_jitter()
+            .with_jitter_seed(3)
+            .build();
+
+        let first = fib.next().expect("first retry");
+        assert!(
+            first >= min_delay && first < max_delay,
+            "current: {first:?}"
+        );
+
+        let second = fib.next().expect("second retry");
+        assert!(
+            second >= min_delay && second < max_delay,
+            "current: {second:?}"
+        );
+
+        let capped: Vec<_> = fib.collect();
+        assert_eq!(capped.len(), 5);
+        for delay in &capped {
+            assert!(*delay >= max_delay, "current: {delay:?}");
+            // Jitter scales with the capped base, so it stays below twice the cap.
+            assert!(*delay < max_delay * 2, "current: {delay:?}");
+        }
+        assert!(
+            capped[1] > max_delay + min_delay,
+            "jitter must exceed min_delay on a capped base: {:?}",
+            capped[1]
+        );
+    }
+
+    #[test]
+    fn test_fibonacci_jitter_saturates_extreme_base() {
+        let min_delay = Duration::MAX / 2 + Duration::from_nanos(1);
+        let mut fib = FibonacciBuilder::new()
+            .with_min_delay(min_delay)
+            .without_max_delay()
+            .with_max_times(3)
+            .with_jitter()
+            .with_jitter_seed(0)
+            .build();
+
+        let first = fib.next().expect("first retry");
+        let second = fib.next().expect("second retry");
+        assert!(
+            first >= min_delay && first < Duration::MAX,
+            "current: {first:?}"
+        );
+        assert!(
+            second >= min_delay && second < Duration::MAX,
+            "current: {second:?}"
+        );
+        assert_eq!(fib.next(), Some(Duration::MAX));
+        assert_eq!(fib.next(), None);
     }
 
     #[test]
@@ -394,6 +473,34 @@ mod tests {
     }
 
     #[test]
+    fn test_fibonacci_total_delay_accounts_for_later_jitter() {
+        let min_delay = Duration::from_millis(100);
+        let total_delay = Duration::from_millis(550);
+        let builder = FibonacciBuilder::new()
+            .with_min_delay(min_delay)
+            .with_max_delay(Duration::from_secs(60))
+            .without_max_times()
+            .with_jitter()
+            .with_jitter_seed(3);
+
+        let mut unlimited = builder.build();
+        let first = unlimited.next().expect("first retry");
+        let second = unlimited.next().expect("second retry");
+        let third = unlimited.next().expect("third retry");
+        assert!(first + second <= total_delay);
+        assert!(
+            first + second + third > total_delay,
+            "the third jittered candidate must not fit the budget"
+        );
+
+        let mut capped = builder.with_total_delay(Some(total_delay)).build();
+        assert_eq!(capped.next(), Some(first));
+        assert_eq!(capped.next(), Some(second));
+        assert_eq!(capped.next(), None);
+        assert_eq!(capped.next(), None, "budget exhaustion must be terminal");
+    }
+
+    #[test]
     fn test_fibonacci_total_delay_exhaustion_is_terminal() {
         let builder = FibonacciBuilder::new().with_jitter().with_jitter_seed(0);
         let mut unlimited = builder.build();
@@ -441,6 +548,21 @@ mod tests {
         let mut backoff = FibonacciBuilder::new()
             .with_min_delay(Duration::MAX)
             .without_max_delay()
+            .with_total_delay(Some(Duration::MAX))
+            .build();
+
+        assert_eq!(backoff.next(), Some(Duration::MAX));
+        assert_eq!(backoff.next(), None);
+        assert_eq!(backoff.next(), None);
+    }
+
+    #[test]
+    fn test_fibonacci_total_delay_max_exact_fit_with_jitter() {
+        let mut backoff = FibonacciBuilder::new()
+            .with_min_delay(Duration::MAX)
+            .without_max_delay()
+            .with_jitter()
+            .with_jitter_seed(0)
             .with_total_delay(Some(Duration::MAX))
             .build();
 
