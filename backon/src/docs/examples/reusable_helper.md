@@ -77,7 +77,7 @@ async fn fetch_user(attempts: &AtomicUsize) -> Result<String, ApiError> {
 }
 
 /// Always fails with a retryable error, so the helper exhausts its backoff.
-async fn fetch_order(attempts: &AtomicUsize) -> Result<String, ApiError> {
+async fn fetch_order(attempts: &AtomicUsize) -> Result<u64, ApiError> {
     let attempt = attempts.fetch_add(1, Ordering::Relaxed) + 1;
     Err(ApiError::retryable(format!(
         "order service is unavailable (attempt {attempt})"
