@@ -15,6 +15,9 @@ pub mod inside_mut_self {}
 #[doc = include_str!("sqlx.md")]
 pub mod sqlx {}
 
+#[doc = include_str!("stream.md")]
+pub mod stream {}
+
 #[doc = include_str!("with_args.md")]
 pub mod with_args {}
 
