@@ -265,17 +265,31 @@ where
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// The example parses a `Retry-After` header from an in-memory `HeaderMap`
+    /// and records the adjusted delays. It uses an immediate sleeper and notify
+    /// recorder so the doctest runs without network access or real sleeping.
+    ///
+    /// The operation fails twice. With `max_times(1)`, the first failure
+    /// schedules one retry, whose 1 ms candidate is replaced by the 7 second
+    /// server hint. The second failure exhausts the backoff; returning `None`
+    /// from `adjust` then prevents the hint from creating another attempt.
+    ///
+    /// ```rust
+    /// use core::future::ready;
     /// use core::time::Duration;
+    /// use std::cell::RefCell;
     /// use std::error::Error;
     /// use std::fmt::Display;
     /// use std::fmt::Formatter;
+    /// use std::rc::Rc;
+    /// use std::sync::atomic::AtomicUsize;
+    /// use std::sync::atomic::Ordering;
     ///
     /// use anyhow::Result;
     /// use backon::ExponentialBuilder;
     /// use backon::Retryable;
     /// use reqwest::header::HeaderMap;
-    /// use reqwest::StatusCode;
+    /// use reqwest::header::HeaderValue;
     ///
     /// #[derive(Debug)]
     /// struct HttpError {
@@ -290,22 +304,39 @@ where
     ///
     /// impl Error for HttpError {}
     ///
-    /// async fn fetch() -> Result<String> {
-    ///     let resp = reqwest::get("https://www.rust-lang.org").await?;
-    ///     if resp.status() != StatusCode::OK {
-    ///         let source = HttpError {
-    ///             headers: resp.headers().clone(),
-    ///         };
-    ///         return Err(anyhow::Error::new(source));
+    /// async fn fetch(attempts: &AtomicUsize, headers: &HeaderMap) -> Result<()> {
+    ///     let attempt = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+    ///     if attempt <= 2 {
+    ///         Err(anyhow::Error::new(HttpError {
+    ///             headers: headers.clone(),
+    ///         }))
+    ///     } else {
+    ///         Ok(())
     ///     }
-    ///     Ok(resp.text().await?)
     /// }
     ///
     /// #[tokio::main(flavor = "current_thread")]
     /// async fn main() -> Result<()> {
-    ///     let content = fetch
-    ///         .retry(ExponentialBuilder::default())
-    ///         .sleep(tokio::time::sleep)
+    ///     let attempts = AtomicUsize::new(0);
+    ///     let sleeps = Rc::new(RefCell::new(Vec::new()));
+    ///     let notified = Rc::new(RefCell::new(Vec::new()));
+    ///     let sleeper_sleeps = Rc::clone(&sleeps);
+    ///     let notify_durations = Rc::clone(&notified);
+    ///
+    ///     let mut headers = HeaderMap::new();
+    ///     headers.insert("Retry-After", HeaderValue::from_static("7"));
+    ///
+    ///     let result = (|| fetch(&attempts, &headers))
+    ///         .retry(
+    ///             ExponentialBuilder::default()
+    ///                 .with_min_delay(Duration::from_millis(1))
+    ///                 .with_max_times(1),
+    ///         )
+    ///         .sleep(move |dur| {
+    ///             sleeper_sleeps.borrow_mut().push(dur);
+    ///             ready(())
+    ///         })
+    ///         .notify(move |_, dur| notify_durations.borrow_mut().push(dur))
     ///         .adjust(|err, dur| {
     ///             // `None` means the backoff is exhausted. Return `None` as well so a
     ///             // server hint cannot create retries beyond the configured limit.
@@ -324,9 +355,12 @@ where
     ///                 None => Some(dur),
     ///             }
     ///         })
-    ///         .await?;
-    ///     println!("fetch succeeded: {}", content);
+    ///         .await;
     ///
+    ///     assert!(result.is_err());
+    ///     assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    ///     assert_eq!(*sleeps.borrow(), [Duration::from_secs(7)]);
+    ///     assert_eq!(*notified.borrow(), [Duration::from_secs(7)]);
     ///     Ok(())
     /// }
     /// ```
@@ -575,104 +609,5 @@ mod custom_sleeper_tests {
 
         assert!(result.is_err());
         assert_eq!("test_query meets error", result.unwrap_err().to_string());
-    }
-}
-
-#[cfg(test)]
-mod adjust_tests {
-    extern crate alloc;
-
-    use alloc::vec::Vec;
-    use core::sync::atomic::AtomicUsize;
-    use core::sync::atomic::Ordering;
-    use core::time::Duration;
-
-    #[cfg(not(target_family = "wasm"))]
-    use tokio::test;
-    #[cfg(target_family = "wasm")]
-    use wasm_bindgen_test::wasm_bindgen_test as test;
-
-    use crate::ExponentialBuilder;
-    use crate::Retryable;
-
-    #[derive(Debug)]
-    struct HttpError {
-        retry_after: Option<u64>,
-    }
-
-    impl core::fmt::Display for HttpError {
-        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-            write!(f, "http error")
-        }
-    }
-
-    impl core::error::Error for HttpError {}
-
-    /// Mirrors the `Retry-After` adjust closure in `docs/examples/retry_after.md`
-    /// and in the [`Retry::adjust`] docs.
-    fn adjust_retry_after(err: &anyhow::Error, dur: Option<Duration>) -> Option<Duration> {
-        // `None` means the backoff is exhausted. Return `None` as well so a
-        // server hint cannot create retries beyond the configured limit.
-        let dur = dur?;
-        match err.downcast_ref::<HttpError>() {
-            Some(v) => match v.retry_after {
-                Some(retry_after) => Some(Duration::from_secs(retry_after)),
-                None => Some(dur),
-            },
-            None => Some(dur),
-        }
-    }
-
-    async fn http_error(error_times: &AtomicUsize) -> anyhow::Result<()> {
-        error_times.fetch_add(1, Ordering::SeqCst);
-        Err(anyhow::Error::new(HttpError {
-            retry_after: Some(7),
-        }))
-    }
-
-    #[test]
-    async fn test_retry_after_hint_adjusts_candidate_retry() {
-        let error_times = AtomicUsize::new(0);
-        let mut notified = Vec::new();
-
-        let result = (|| http_error(&error_times))
-            .retry(
-                ExponentialBuilder::default()
-                    .with_min_delay(Duration::from_millis(1))
-                    .with_max_times(1),
-            )
-            // Bound the run so a revived backoff fails the assertion instead of hanging.
-            .when(|_| error_times.load(Ordering::SeqCst) < 5)
-            .sleep(|_| core::future::ready(()))
-            .notify(|_, dur| notified.push(dur))
-            .adjust(adjust_retry_after)
-            .await;
-
-        assert!(result.is_err());
-        assert_eq!(error_times.load(Ordering::SeqCst), 2);
-        // The hint replaces the 1ms candidate on the only retry.
-        assert_eq!(notified, [Duration::from_secs(7)]);
-    }
-
-    #[test]
-    async fn test_retry_after_hint_does_not_bypass_exhaustion() {
-        let error_times = AtomicUsize::new(0);
-
-        let result = (|| http_error(&error_times))
-            .retry(
-                ExponentialBuilder::default()
-                    .with_min_delay(Duration::from_millis(1))
-                    .with_max_times(1),
-            )
-            // Bound the run so a revived backoff fails the assertion instead of hanging.
-            .when(|_| error_times.load(Ordering::SeqCst) < 5)
-            .sleep(|_| core::future::ready(()))
-            .adjust(adjust_retry_after)
-            .await;
-
-        assert!(result.is_err());
-        // One initial attempt plus one retry. The hint present on the error
-        // must not create retries after the backoff reports exhaustion.
-        assert_eq!(error_times.load(Ordering::SeqCst), 2);
     }
 }
