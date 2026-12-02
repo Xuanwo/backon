@@ -3,6 +3,9 @@
 #[doc = include_str!("basic.md")]
 pub mod basic {}
 
+#[doc = include_str!("budget.md")]
+pub mod budget {}
+
 #[doc = include_str!("closure.md")]
 pub mod closure {}
 
