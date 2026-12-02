@@ -306,6 +306,8 @@ where
     ///
     /// async fn fetch(attempts: &AtomicUsize, headers: &HeaderMap) -> Result<()> {
     ///     let attempt = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+    ///     // Fail the initial attempt and its only retry. The success branch keeps
+    ///     // an accidental revival bounded so the assertions fail instead of looping.
     ///     if attempt <= 2 {
     ///         Err(anyhow::Error::new(HttpError {
     ///             headers: headers.clone(),
