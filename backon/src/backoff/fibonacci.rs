@@ -508,7 +508,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn test_fibonacci_total_delay_adjust_does_not_reactivate() {
         use crate::Retryable;
