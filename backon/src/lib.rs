@@ -38,16 +38,18 @@
 //! ## Default Sleeper
 //!
 //! Currently, BackON has 5 built-in Sleeper implementations for different
-//! environments, they are gated under their own features, which are enabled
-//! by default:
+//! environments. Each is gated behind its own feature:
 //!
-//! |      `Sleeper`          | feature             | Environment |  Asynchronous |
-//! |-------------------------|---------------------|-------------|---------------|
-//! | [`TokioSleeper`]        | tokio-sleep         |  non-wasm   |  Yes          |
-//! | [`GlooTimersSleep`]     | gloo-timers-sleep   |    wasm     |  Yes          |
-//! | [`FuturesTimerSleeper`] | futures-timer-sleep |wasm/non-wasm|  Yes          |
-//! | [`EmbassySleeper`]      | embassy-sleep       |   no_std    |  Yes          |
-//! | [`StdSleeper`]          | std-blocking-sleep  |    std      |  No           |
+//! | `Sleeper`               | feature             | Environment   | Asynchronous | Default |
+//! |-------------------------|---------------------|---------------|--------------|---------|
+//! | [`TokioSleeper`]        | tokio-sleep         | non-wasm      | Yes          | Yes     |
+//! | `GlooTimersSleep`       | gloo-timers-sleep   | wasm          | Yes          | Yes     |
+//! | [`FuturesTimerSleeper`] | futures-timer-sleep | wasm/non-wasm | Yes          | No      |
+//! | [`EmbassySleeper`]      | embassy-sleep       | no_std        | Yes          | No      |
+//! | [`StdSleeper`]          | std-blocking-sleep  | std           | No           | Yes     |
+//!
+//! `futures-timer-sleep` and `embassy-sleep` are opt-in. The other three
+//! sleeper features are enabled by default.
 //!
 //! The Tokio examples pass `tokio::time::sleep` explicitly so they also work
 //! without the `tokio-sleep` feature.
