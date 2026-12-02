@@ -1,15 +1,17 @@
-Retry a stream item by item.
+Continue reading a fallible stream after an error.
 
-A fallible stream returns `Option<Result<T, E>>` from `next`: `Some(Ok(_))` is an
-item, `Some(Err(_))` is a recoverable error, and `None` is EOF. `Retryable`
-expects a `Result`, so transpose the value before retrying and transpose the
-result back afterwards. `RetryableWithContext` returns the stream from every
-attempt, allowing the next attempt to continue reading the same stream instead
-of requiring it to be `Clone`.
+Use this pattern when the source can keep producing items after an error and
+callers can safely skip those errors. Each retry calls `next()` again on the
+same stream. The previous error item has already been consumed. If the next
+call returns `None`, the wrapper ends without yielding that error. A caller
+that needs to distinguish a terminal error from normal EOF should preserve
+that error.
 
-The stream must remain readable after a recoverable error. `next_with_retry`
-retries by calling `next` again on the same stream; a stream that is closed or
-cannot produce another item after an error cannot be recovered by retrying.
+`RetryableWithContext` carries the stream between attempts. Calling `transpose()`
+turns `Option<Result<T, E>>` into `Result<Option<T>, E>`, so BackON retries an
+error and stops on either an item or EOF. If the backoff runs out while reading
+errors, the wrapper yields the last error and starts a fresh budget for the
+next read.
 
 ```rust
 use std::time::Duration;
@@ -22,7 +24,7 @@ use futures_util::stream;
 
 /// Read one item, retrying while `next` returns an error.
 async fn next_with_retry<S, T, E>(
-    mut stream: S,
+    stream: S,
     backoff: ConstantBuilder,
 ) -> (S, Option<Result<T, E>>)
 where
