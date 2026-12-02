@@ -1,5 +1,8 @@
 //! Examples of using backon.
 
+#[doc = include_str!("async_closure.md")]
+pub mod async_closure {}
+
 #[doc = include_str!("basic.md")]
 pub mod basic {}
 
