@@ -86,6 +86,8 @@ jobs:
       - run: rustup component add rust-src --toolchain nightly
       - name: Check wasm64
         run: cargo +nightly check -p backon -Zbuild-std=std,panic_abort --target wasm64-unknown-unknown
+      - name: Check wasm64 with tokio-sleep only
+        run: cargo +nightly check -p backon --no-default-features --features tokio-sleep -Zbuild-std=std,panic_abort --target wasm64-unknown-unknown
 
   wasm-unit:
     runs-on: ubuntu-latest

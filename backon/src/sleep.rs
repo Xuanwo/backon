@@ -32,10 +32,17 @@ impl<F: Fn(Duration) -> Fut + 'static, Fut: Future> Sleeper for F {
     }
 }
 
-/// The default implementation of `Sleeper` when no features are enabled.
+/// The default implementation of `Sleeper` when the enabled features provide no default for the
+/// current target.
+///
+/// This happens when `tokio-sleep` is disabled on a non-wasm target, or when
+/// `gloo-timers-sleep` is disabled on a wasm target.
 ///
 /// It will fail to compile if a containing [`Retry`][crate::Retry] is `.await`ed without calling [`Retry::sleep`][crate::Retry::sleep] to provide a valid sleeper.
-#[cfg(all(not(feature = "tokio-sleep"), not(feature = "gloo-timers-sleep"),))]
+#[cfg(any(
+    all(target_family = "wasm", not(feature = "gloo-timers-sleep")),
+    all(not(target_family = "wasm"), not(feature = "tokio-sleep")),
+))]
 pub type DefaultSleeper = PleaseEnableAFeatureOrProvideACustomSleeper;
 /// The default implementation of `Sleeper` while feature `tokio-sleep` enabled.
 ///
