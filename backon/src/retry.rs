@@ -269,6 +269,9 @@ where
     /// and records the adjusted delays. It uses an immediate sleeper and notify
     /// recorder so the doctest runs without network access or real sleeping.
     ///
+    /// This example accepts `Retry-After` in whole seconds. A missing header,
+    /// an HTTP date, or an invalid value leaves the candidate delay unchanged.
+    ///
     /// The operation fails twice. With `max_times(1)`, the first failure
     /// schedules one retry, whose 1 ms candidate is replaced by the 7 second
     /// server hint. The second failure exhausts the backoff; returning `None`
@@ -317,8 +320,7 @@ where
     ///     }
     /// }
     ///
-    /// #[tokio::main(flavor = "current_thread")]
-    /// async fn main() -> Result<()> {
+    /// async fn check_delay(header: Option<&'static str>, expected: Duration) {
     ///     let attempts = AtomicUsize::new(0);
     ///     let sleeps = Rc::new(RefCell::new(Vec::new()));
     ///     let notified = Rc::new(RefCell::new(Vec::new()));
@@ -326,7 +328,9 @@ where
     ///     let notify_durations = Rc::clone(&notified);
     ///
     ///     let mut headers = HeaderMap::new();
-    ///     headers.insert("Retry-After", HeaderValue::from_static("7"));
+    ///     if let Some(value) = header {
+    ///         headers.insert("Retry-After", HeaderValue::from_static(value));
+    ///     }
     ///
     ///     let result = (|| fetch(&attempts, &headers))
     ///         .retry(
@@ -342,28 +346,30 @@ where
     ///         .adjust(|err, dur| {
     ///             // `None` means the backoff is exhausted. Return `None` as well so a
     ///             // server hint cannot create retries beyond the configured limit.
-    ///             let dur = dur?;
-    ///             match err.downcast_ref::<HttpError>() {
-    ///                 Some(v) => {
-    ///                     if let Some(retry_after) = v.headers.get("Retry-After") {
-    ///                         // Parse the Retry-After header and adjust the backoff duration
-    ///                         let retry_after = retry_after.to_str().unwrap_or("0");
-    ///                         let retry_after = retry_after.parse::<u64>().unwrap_or(0);
-    ///                         Some(Duration::from_secs(retry_after))
-    ///                     } else {
-    ///                         Some(dur)
-    ///                     }
-    ///                 }
-    ///                 None => Some(dur),
-    ///             }
+    ///             let candidate = dur?;
+    ///             let seconds = err.downcast_ref::<HttpError>()
+    ///                 .and_then(|err| err.headers.get("Retry-After"))
+    ///                 .and_then(|header| header.to_str().ok())
+    ///                 .filter(|value| value.bytes().all(|b| b.is_ascii_digit()))
+    ///                 .and_then(|value| value.parse::<u64>().ok());
+    ///             Some(seconds.map(Duration::from_secs).unwrap_or(candidate))
     ///         })
     ///         .await;
     ///
     ///     assert!(result.is_err());
     ///     assert_eq!(attempts.load(Ordering::SeqCst), 2);
-    ///     assert_eq!(*sleeps.borrow(), [Duration::from_secs(7)]);
-    ///     assert_eq!(*notified.borrow(), [Duration::from_secs(7)]);
-    ///     Ok(())
+    ///     assert_eq!(*sleeps.borrow(), [expected]);
+    ///     assert_eq!(*notified.borrow(), [expected]);
+    /// }
+    ///
+    /// #[tokio::main(flavor = "current_thread")]
+    /// async fn main() {
+    ///     let candidate = Duration::from_millis(1);
+    ///     check_delay(Some("7"), Duration::from_secs(7)).await;
+    ///     check_delay(Some("0"), Duration::ZERO).await;
+    ///     check_delay(None, candidate).await;
+    ///     check_delay(Some("Wed, 21 Oct 2015 07:28:00 GMT"), candidate).await;
+    ///     check_delay(Some("invalid"), candidate).await;
     /// }
     /// ```
     pub fn adjust<NAF: FnMut(&E, Option<Duration>) -> Option<Duration>>(
