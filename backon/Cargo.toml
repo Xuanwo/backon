@@ -44,6 +44,7 @@ gloo-timers = { version = "0.4", optional = true }
 
 [dev-dependencies]
 anyhow = "1"
+futures-util = "0.3"
 reqwest = "0.13"
 spin = "0.12.0"
 
