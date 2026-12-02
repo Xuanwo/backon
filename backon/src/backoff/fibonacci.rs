@@ -124,10 +124,12 @@ impl FibonacciBuilder {
 
     /// Set the total delay for the backoff.
     ///
-    /// The backoff will stop yielding sleep durations once the next sleep duration
-    /// would exceed the remaining total delay. A duration that fits the remaining
-    /// budget exactly is still yielded; after that the budget is exhausted and the
-    /// backoff stops permanently.
+    /// The backoff stops permanently once the next sleep duration would exceed
+    /// the remaining total delay. A duration that fits the remaining budget
+    /// exactly is still yielded, and the backoff then stops: after the budget
+    /// has been consumed it never yields again, not even `Duration::ZERO`. With
+    /// a zero budget and a zero minimum delay, a single zero duration is
+    /// yielded before the backoff stops.
     pub const fn with_total_delay(mut self, total_delay: Option<Duration>) -> Self {
         self.total_delay = total_delay;
         self
@@ -214,7 +216,7 @@ impl Iterator for FibonacciBackoff {
 
                 // If jitter is enabled, add random jitter based on min delay.
                 if self.jitter {
-                    next += saturating_mul(next, self.rng.f32());
+                    next = next.saturating_add(saturating_mul(next, self.rng.f32()));
                 }
 
                 next
@@ -240,7 +242,7 @@ impl Iterator for FibonacciBackoff {
 
                 // If jitter is enabled, add random jitter based on min delay.
                 if self.jitter {
-                    next += saturating_mul(self.min_delay, self.rng.f32());
+                    next = next.saturating_add(saturating_mul(self.min_delay, self.rng.f32()));
                 }
 
                 next
@@ -256,6 +258,11 @@ impl Iterator for FibonacciBackoff {
                 return None;
             }
             self.remaining_delay = Some(remaining - next);
+            // An exact fit consumes the budget completely: the backoff stops
+            // permanently even if a later candidate would be `Duration::ZERO`.
+            if self.remaining_delay == Some(Duration::ZERO) {
+                self.budget_exhausted = true;
+            }
         }
 
         Some(next)
@@ -429,6 +436,78 @@ mod tests {
         assert_eq!(backoff.next(), None);
     }
 
+    #[test]
+    fn test_fibonacci_total_delay_max_exact_fit() {
+        let mut backoff = FibonacciBuilder::new()
+            .with_min_delay(Duration::MAX)
+            .without_max_delay()
+            .with_total_delay(Some(Duration::MAX))
+            .build();
+
+        assert_eq!(backoff.next(), Some(Duration::MAX));
+        assert_eq!(backoff.next(), None);
+        assert_eq!(backoff.next(), None);
+    }
+
+    #[test]
+    fn test_fibonacci_total_delay_jitter_saturates_before_rejection() {
+        let mut backoff = FibonacciBuilder::new()
+            .with_min_delay(Duration::MAX)
+            .without_max_delay()
+            .with_jitter()
+            .with_jitter_seed(0)
+            .with_total_delay(Some(Duration::from_secs(1)))
+            .build();
+
+        assert_eq!(backoff.next(), None);
+        assert_eq!(backoff.next(), None);
+    }
+
+    #[test]
+    fn test_fibonacci_total_delay_zero_budget_rejects_positive_candidate() {
+        let mut backoff = FibonacciBuilder::new()
+            .with_total_delay(Some(Duration::ZERO))
+            .without_max_times()
+            .build();
+
+        assert_eq!(backoff.next(), None);
+        assert_eq!(backoff.next(), None);
+    }
+
+    #[test]
+    fn test_fibonacci_total_delay_zero_candidate_exact_fit_stops() {
+        let mut backoff = FibonacciBuilder::new()
+            .with_min_delay(Duration::ZERO)
+            .with_total_delay(Some(Duration::ZERO))
+            .without_max_times()
+            .build();
+
+        assert_eq!(backoff.next(), Some(Duration::ZERO));
+        assert_eq!(
+            backoff.next(),
+            None,
+            "the docs promise a permanent stop after an exact fit"
+        );
+    }
+
+    #[test]
+    fn test_fibonacci_total_delay_positive_exact_fit_stops_on_zero_candidate() {
+        let one_second = Duration::from_secs(1);
+        let mut backoff = FibonacciBuilder::new()
+            .with_min_delay(one_second)
+            .with_max_delay(Duration::ZERO)
+            .with_total_delay(Some(one_second))
+            .without_max_times()
+            .build();
+
+        assert_eq!(backoff.next(), Some(one_second));
+        assert_eq!(
+            backoff.next(),
+            None,
+            "the docs promise a permanent stop after an exact fit"
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn test_fibonacci_total_delay_adjust_does_not_reactivate() {
@@ -441,7 +520,7 @@ mod tests {
         let mut candidates = Vec::new();
         let result = (|| async { Err::<(), _>("retry") })
             .retry(builder)
-            .sleep(|_| std::future::ready(()))
+            .sleep(|_| core::future::ready(()))
             .adjust(|_, candidate| {
                 candidates.push(candidate);
                 if candidates.len() == 1 {
