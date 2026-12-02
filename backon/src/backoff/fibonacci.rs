@@ -1,6 +1,7 @@
 use core::time::Duration;
 
 use crate::backoff::BackoffBuilder;
+use crate::backoff::saturating_mul;
 
 /// FibonacciBuilder is used to build a [`FibonacciBackoff`] which offers a delay with Fibonacci-based retries.
 ///
@@ -213,7 +214,7 @@ impl Iterator for FibonacciBackoff {
 
                 // If jitter is enabled, add random jitter based on min delay.
                 if self.jitter {
-                    next += next.mul_f32(self.rng.f32());
+                    next += saturating_mul(next, self.rng.f32());
                 }
 
                 next
@@ -239,7 +240,7 @@ impl Iterator for FibonacciBackoff {
 
                 // If jitter is enabled, add random jitter based on min delay.
                 if self.jitter {
-                    next += self.min_delay.mul_f32(self.rng.f32());
+                    next += saturating_mul(self.min_delay, self.rng.f32());
                 }
 
                 next
