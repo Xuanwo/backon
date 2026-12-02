@@ -1,64 +1,13 @@
 Retry an async function with the `Retry-After` headers.
 
-```no_run
-use core::time::Duration;
-use std::error::Error;
-use std::fmt::Display;
-use std::fmt::Formatter;
+The complete runnable example is in [`Retry::adjust`](crate::Retry::adjust). It
+accepts `Retry-After` as a delay in whole seconds. HTTP dates, invalid values,
+and missing headers leave the candidate delay unchanged. The example uses an
+in-memory `HeaderMap` and records delays without sleeping.
 
-use anyhow::Result;
-use backon::ExponentialBuilder;
-use backon::Retryable;
-use reqwest::header::HeaderMap;
-use reqwest::StatusCode;
-
-#[derive(Debug)]
-struct HttpError {
-    headers: HeaderMap,
-}
-
-impl Display for HttpError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "http error")
-    }
-}
-
-impl Error for HttpError {}
-
-async fn fetch() -> Result<String> {
-    let resp = reqwest::get("https://www.rust-lang.org").await?;
-    if resp.status() != StatusCode::OK {
-        let source = HttpError {
-            headers: resp.headers().clone(),
-        };
-        return Err(anyhow::Error::new(source));
-    }
-    Ok(resp.text().await?)
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    let content = fetch
-        .retry(ExponentialBuilder::default())
-        .sleep(tokio::time::sleep)
-        .adjust(|err, dur| {
-            match err.downcast_ref::<HttpError>() {
-                Some(v) => {
-                    if let Some(retry_after) = v.headers.get("Retry-After") {
-                        // Parse the Retry-After header and adjust the backoff duration
-                        let retry_after = retry_after.to_str().unwrap_or("0");
-                        let retry_after = retry_after.parse::<u64>().unwrap_or(0);
-                        Some(Duration::from_secs(retry_after))
-                    } else {
-                        dur
-                    }
-                }
-                None => dur,
-            }
-        })
-        .await?;
-    println!("fetch succeeded: {}", content);
-
-    Ok(())
-}
-```
+`adjust` receives `Option<Duration>`. `Some(delay)` means a retry was scheduled,
+and a server hint may replace that candidate. `None` means the backoff is
+exhausted; return `None` so a hint cannot create retries beyond the configured
+limit. The example fails twice with `max_times(1)`: the hint replaces the only
+candidate with 7 seconds, and the second failure exhausts the budget without
+another sleep or attempt.
