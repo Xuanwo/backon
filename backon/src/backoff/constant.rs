@@ -149,7 +149,9 @@ impl Iterator for ConstantBackoff {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut delay = || match self.jitter {
-            true => self.delay + saturating_mul(self.delay, self.rng.f32()),
+            true => self
+                .delay
+                .saturating_add(saturating_mul(self.delay, self.rng.f32())),
             false => self.delay,
         };
         match self.max_times {
@@ -217,6 +219,17 @@ mod tests {
         let dur = it.next().unwrap();
         fastrand::seed(7);
         assert!(dur > Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_constant_with_jitter_at_max_delay() {
+        let mut it = ConstantBuilder::default()
+            .with_delay(Duration::MAX)
+            .with_jitter()
+            .with_jitter_seed(0)
+            .build();
+
+        assert_eq!(Some(Duration::MAX), it.next());
     }
 
     #[test]
