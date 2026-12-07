@@ -220,6 +220,17 @@ mod tests {
     }
 
     #[test]
+    fn test_constant_with_jitter_at_max_delay() {
+        let mut it = ConstantBuilder::default()
+            .with_delay(Duration::MAX)
+            .with_jitter()
+            .with_jitter_seed(0)
+            .build();
+
+        assert_eq!(Some(Duration::MAX), it.next());
+    }
+
+    #[test]
     fn test_constant_without_max_times() {
         let mut it = ConstantBuilder::default().without_max_times().build();
 
