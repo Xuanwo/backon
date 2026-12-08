@@ -30,8 +30,10 @@ mod tests {
     use std::time::Instant;
 
     use crate::BlockingRetryable;
+    use crate::BlockingSleeper;
     use crate::ConstantBuilder;
     use crate::Retryable;
+    use crate::Sleeper;
 
     use super::EmbassySleeper;
 
@@ -85,6 +87,40 @@ mod tests {
         assert!(
             started.elapsed() >= DELAY * MAX_TIMES as u32,
             "EmbassySleeper returned before the retry delays elapsed"
+        );
+    }
+
+    // Embassy counts time in ticks (1 µs with the `std` driver used here), so a
+    // delay shorter than a millisecond is still a delay. That driver reads the
+    // clock in whole ticks, so each wait may end up to one tick early.
+    const SUB_MILLI_DELAY: Duration = Duration::from_micros(900);
+    const TICK: Duration = Duration::from_micros(1);
+
+    #[tokio::test]
+    async fn test_async_sleep_waits_below_a_millisecond() {
+        let started = Instant::now();
+
+        for _ in 0..MAX_TIMES {
+            Sleeper::sleep(&EmbassySleeper, SUB_MILLI_DELAY).await;
+        }
+
+        assert!(
+            started.elapsed() >= (SUB_MILLI_DELAY - TICK) * MAX_TIMES as u32,
+            "EmbassySleeper returned before a sub-millisecond delay elapsed"
+        );
+    }
+
+    #[test]
+    fn test_blocking_sleep_waits_below_a_millisecond() {
+        let started = Instant::now();
+
+        for _ in 0..MAX_TIMES {
+            BlockingSleeper::sleep(&EmbassySleeper, SUB_MILLI_DELAY);
+        }
+
+        assert!(
+            started.elapsed() >= (SUB_MILLI_DELAY - TICK) * MAX_TIMES as u32,
+            "EmbassySleeper returned before a sub-millisecond delay elapsed"
         );
     }
 }
