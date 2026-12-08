@@ -11,13 +11,15 @@ impl Sleeper for EmbassySleeper {
     type Sleep = embassy_time::Timer;
 
     fn sleep(&self, dur: Duration) -> Self::Sleep {
-        embassy_time::Timer::after_millis(dur.as_millis() as u64)
+        // Microseconds, as embassy converts a `core::time::Duration` itself:
+        // whole milliseconds turned any delay below 1 ms into no wait at all.
+        embassy_time::Timer::after_micros(dur.as_micros() as u64)
     }
 }
 
 impl BlockingSleeper for EmbassySleeper {
     fn sleep(&self, dur: Duration) {
-        embassy_time::block_for(embassy_time::Duration::from_millis(dur.as_millis() as u64));
+        embassy_time::block_for(embassy_time::Duration::from_micros(dur.as_micros() as u64));
     }
 }
 
