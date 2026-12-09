@@ -11,16 +11,30 @@ impl Sleeper for EmbassySleeper {
     type Sleep = embassy_time::Timer;
 
     fn sleep(&self, dur: Duration) -> Self::Sleep {
-        // Microseconds, as embassy converts a `core::time::Duration` itself:
-        // whole milliseconds turned any delay below 1 ms into no wait at all.
-        embassy_time::Timer::after_micros(dur.as_micros() as u64)
+        embassy_time::Timer::after(to_embassy_duration(dur))
     }
 }
 
 impl BlockingSleeper for EmbassySleeper {
     fn sleep(&self, dur: Duration) {
-        embassy_time::block_for(embassy_time::Duration::from_micros(dur.as_micros() as u64));
+        embassy_time::block_for(to_embassy_duration(dur));
     }
+}
+
+/// Converts through microseconds, as whole milliseconds turned any delay below
+/// 1 ms into no wait at all.
+fn to_embassy_duration(dur: Duration) -> embassy_time::Duration {
+    embassy_time::Duration::from_ticks(micros_to_ticks(dur.as_micros(), embassy_time::TICK_HZ))
+}
+
+/// Rounds up, as `embassy_time::Duration::from_micros` does, but multiplies in
+/// `u128`: at high tick rates microseconds times the rate can overflow `u64`
+/// while the tick count still fits.
+fn micros_to_ticks(micros: u128, tick_hz: u64) -> u64 {
+    let ticks = micros
+        .saturating_mul(u128::from(tick_hz))
+        .div_ceil(1_000_000);
+    u64::try_from(ticks).unwrap_or(u64::MAX)
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -123,6 +137,27 @@ mod tests {
         assert!(
             started.elapsed() >= (SUB_MILLI_DELAY - TICK) * MAX_TIMES as u32,
             "EmbassySleeper returned before a sub-millisecond delay elapsed"
+        );
+    }
+
+    #[test]
+    fn test_conversion_matches_embassy_at_the_test_tick_rate() {
+        for micros in [900, 1_900, 1 << 46] {
+            assert_eq!(
+                super::to_embassy_duration(Duration::from_micros(micros)).as_ticks(),
+                embassy_time::Duration::from_micros(micros).as_ticks()
+            );
+        }
+    }
+
+    #[test]
+    fn test_conversion_keeps_long_delays_at_high_tick_rates() {
+        // `embassy_time::Duration::from_micros(1 << 46)` overflows its `u64`
+        // product at this rate although the tick count fits. The tick rate is
+        // fixed per build, and the `std` driver used here pins 1 MHz.
+        assert_eq!(
+            super::micros_to_ticks(1 << 46, 16_777_216),
+            1_180_591_620_717_412
         );
     }
 }
