@@ -11,14 +11,21 @@ impl Sleeper for EmbassySleeper {
     type Sleep = embassy_time::Timer;
 
     fn sleep(&self, dur: Duration) -> Self::Sleep {
-        embassy_time::Timer::after(to_embassy_duration(dur))
+        embassy_time::Timer::at(deadline(embassy_time::Instant::now(), dur))
     }
 }
 
 impl BlockingSleeper for EmbassySleeper {
     fn sleep(&self, dur: Duration) {
-        embassy_time::block_for(to_embassy_duration(dur));
+        let expires_at = deadline(embassy_time::Instant::now(), dur);
+        while embassy_time::Instant::now() < expires_at {}
     }
+}
+
+/// `Timer::after` and `block_for` panic when `now + dur` is past
+/// `Instant::MAX`, so such a delay waits until `Instant::MAX` instead.
+fn deadline(now: embassy_time::Instant, dur: Duration) -> embassy_time::Instant {
+    now.saturating_add(to_embassy_duration(dur))
 }
 
 /// Converts through microseconds, as whole milliseconds turned any delay below
@@ -158,6 +165,40 @@ mod tests {
         assert_eq!(
             super::micros_to_ticks(1 << 46, 16_777_216),
             1_180_591_620_717_412
+        );
+    }
+
+    #[test]
+    fn test_async_sleep_accepts_the_longest_delay() {
+        // Wait for a non-zero tick, so that `now + Duration::MAX` would overflow.
+        while embassy_time::Instant::now() == embassy_time::Instant::MIN {}
+
+        // Builds the timer without awaiting it.
+        let _timer = Sleeper::sleep(&EmbassySleeper, Duration::MAX);
+    }
+
+    #[test]
+    fn test_deadline_saturates_at_the_latest_instant() {
+        use embassy_time::Instant;
+
+        // One tick per microsecond in these tests.
+        let near_end = Instant::from_ticks(u64::MAX - 10_500);
+        assert_eq!(
+            super::deadline(near_end, Duration::from_micros(10_499)),
+            Instant::from_ticks(u64::MAX - 1)
+        );
+        assert_eq!(
+            super::deadline(near_end, Duration::from_micros(10_500)),
+            Instant::MAX
+        );
+        // Whole milliseconds (10_000 ticks) fit here; the microseconds do not.
+        assert_eq!(
+            super::deadline(near_end, Duration::from_micros(10_999)),
+            Instant::MAX
+        );
+        assert_eq!(
+            super::deadline(Instant::from_ticks(1), Duration::MAX),
+            Instant::MAX
         );
     }
 }
