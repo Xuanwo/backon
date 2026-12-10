@@ -62,6 +62,8 @@ wasm-bindgen-test = "0.3"
 # that a library test binary does not provide. Embedded users still choose their
 # own driver through their HAL, so neither stays in the library dependency.
 embassy-time = { version = "0.5", features = ["std", "generic-queue-64"] }
+# The timer queue the std driver uses, to check deadlines on it directly.
+embassy-time-queue-utils = "0.3"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = [
   "time",

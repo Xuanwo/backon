@@ -178,27 +178,67 @@ mod tests {
     }
 
     #[test]
-    fn test_deadline_saturates_at_the_latest_instant() {
+    fn test_deadline_stops_at_the_last_schedulable_instant() {
         use embassy_time::Instant;
 
         // One tick per microsecond in these tests.
         let near_end = Instant::from_ticks(u64::MAX - 10_500);
+        let last_schedulable = Instant::from_ticks(u64::MAX - 1);
+        assert_eq!(
+            super::deadline(near_end, Duration::from_micros(10_498)),
+            Instant::from_ticks(u64::MAX - 2)
+        );
         assert_eq!(
             super::deadline(near_end, Duration::from_micros(10_499)),
-            Instant::from_ticks(u64::MAX - 1)
+            last_schedulable
         );
         assert_eq!(
             super::deadline(near_end, Duration::from_micros(10_500)),
-            Instant::MAX
+            last_schedulable
         );
         // Whole milliseconds (10_000 ticks) fit here; the microseconds do not.
         assert_eq!(
             super::deadline(near_end, Duration::from_micros(10_999)),
-            Instant::MAX
+            last_schedulable
         );
         assert_eq!(
             super::deadline(Instant::from_ticks(1), Duration::MAX),
-            Instant::MAX
+            last_schedulable
         );
+    }
+
+    #[test]
+    fn test_longest_wait_wakes_at_its_deadline() {
+        use std::sync::Arc;
+        use std::task::{Wake, Waker};
+
+        use embassy_time::Instant;
+        use embassy_time_queue_utils::queue_generic::ConstGenericQueue;
+
+        struct CountingWaker(AtomicUsize);
+
+        impl Wake for CountingWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // From tick 200 at 1 MHz, this delay ends past `Instant::MAX`.
+        let delay = Duration::from_micros(u64::MAX - 100);
+        let deadline = super::deadline(Instant::from_ticks(200), delay);
+        let at = deadline.as_ticks();
+        // Embassy's integrated timer queue drops a timer at `u64::MAX` as one
+        // that never expires, so its waker would never fire.
+        assert!(at < u64::MAX, "the deadline cannot be scheduled");
+
+        let wakes = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(wakes.clone());
+        let mut queue = ConstGenericQueue::<1>::new();
+        queue.schedule_wake(at, &waker);
+
+        assert_eq!(queue.next_expiration(at - 1), at);
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
+        queue.next_expiration(at);
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
     }
 }
