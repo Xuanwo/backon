@@ -1,0 +1,5 @@
+error: `adjust` cannot be combined with `context = true`
+ --> tests/cases/fail_adjust_context.rs:8:10
+  |
+8 | async fn invalid_context(value: String) -> Result<String, &'static str> {
+  |          ^^^^^^^^^^^^^^^
