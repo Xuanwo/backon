@@ -322,6 +322,13 @@ fn build_function_body(
         None
     };
 
+    if chain_config.adjust.is_some() && context_data.is_some() {
+        return Err(Error::new(
+            sig.ident.span(),
+            "`adjust` cannot be combined with `context = true`",
+        ));
+    }
+
     let chain_tokens = if let Some(context) = context_data {
         build_with_context_chain(&chain_config, body.clone(), context)
     } else {
@@ -545,10 +552,6 @@ fn build_with_context_chain(
 
     if let Some(path) = config.notify.clone() {
         chain = quote!(#chain.notify(#path));
-    }
-
-    if let Some(path) = config.adjust.clone() {
-        chain = quote!(#chain.adjust(#path));
     }
 
     let trait_use = if config.is_async {
