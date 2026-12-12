@@ -511,15 +511,50 @@ fn build_simple_chain(
     }))
 }
 
-/// Whether `body` contains a `?` or a `return` token, at any depth.
+/// Whether `body` can leave the function early: a `?` or `return` outside any
+/// nested closure, async block or item, which would only leave that.
 ///
-/// The scan is conservative: a `?` or `return` inside a nested closure or a
-/// macro call also counts.
+/// Macro arguments are opaque, so a `?` or `return` token anywhere in a macro
+/// call counts.
 fn has_early_exit(body: &proc_macro2::TokenStream) -> bool {
-    body.clone().into_iter().any(|token| match token {
+    match syn::parse2::<syn::Block>(body.clone()) {
+        Ok(block) => {
+            let mut finder = EarlyExitFinder(false);
+            syn::visit::Visit::visit_block(&mut finder, &block);
+            finder.0
+        }
+        Err(_) => tokens_have_early_exit(body),
+    }
+}
+
+struct EarlyExitFinder(bool);
+
+impl<'ast> syn::visit::Visit<'ast> for EarlyExitFinder {
+    fn visit_expr_return(&mut self, _: &'ast syn::ExprReturn) {
+        self.0 = true;
+    }
+
+    fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
+        self.0 = true;
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.0 |= tokens_have_early_exit(&mac.tokens);
+    }
+}
+
+/// Whether `tokens` contain a `?` or a `return` token, at any depth.
+fn tokens_have_early_exit(tokens: &proc_macro2::TokenStream) -> bool {
+    tokens.clone().into_iter().any(|token| match token {
         proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?',
         proc_macro2::TokenTree::Ident(ident) => ident == "return",
-        proc_macro2::TokenTree::Group(group) => has_early_exit(&group.stream()),
+        proc_macro2::TokenTree::Group(group) => tokens_have_early_exit(&group.stream()),
         proc_macro2::TokenTree::Literal(_) => false,
     })
 }
