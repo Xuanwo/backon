@@ -5,6 +5,7 @@ fn trybuild_suite() {
     t.pass("tests/cases/pass_sync.rs");
     t.pass("tests/cases/pass_context.rs");
     t.pass("tests/cases/pass_context_early_exit.rs");
+    t.pass("tests/cases/pass_context_macro_sigil.rs");
     t.pass("tests/cases/pass_context_nested_exit.rs");
     t.pass("tests/cases/pass_context_reassign.rs");
     t.pass("tests/cases/pass_context_send.rs");

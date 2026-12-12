@@ -36,9 +36,16 @@ fn only_question_mark(value: String) -> Result<u32, &'static str> {
     Ok(parsed)
 }
 
+#[backon(context = true)]
+fn question_mark_in_macro(value: String) -> Result<u32, &'static str> {
+    let parsed = vec![parse(&value)?];
+    Ok(parsed[0])
+}
+
 fn main() {
     let _ = attempt_async("1".to_string());
     assert_eq!(attempt_blocking("1".to_string()), Ok(1));
     assert_eq!(only_return("1".to_string()), Ok(1));
     assert_eq!(only_question_mark("1".to_string()), Ok(1));
+    assert_eq!(question_mark_in_macro("1".to_string()), Ok(1));
 }
