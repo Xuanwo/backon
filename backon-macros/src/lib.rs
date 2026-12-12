@@ -514,8 +514,8 @@ fn build_simple_chain(
 /// Whether `body` can leave the function early: a `?` or `return` outside any
 /// nested closure, async block or item, which would only leave that.
 ///
-/// Macro arguments are opaque, so a `?` or `return` token anywhere in a macro
-/// call counts.
+/// Macro arguments are opaque, so a `return` or a `?` after an operand anywhere
+/// in a macro call counts.
 fn has_early_exit(body: &proc_macro2::TokenStream) -> bool {
     match syn::parse2::<syn::Block>(body.clone()) {
         Ok(block) => {
@@ -549,13 +549,20 @@ impl<'ast> syn::visit::Visit<'ast> for EarlyExitFinder {
     }
 }
 
-/// Whether `tokens` contain a `?` or a `return` token, at any depth.
+/// Whether `tokens` contain a `return`, or a `?` right after an operand, at any
+/// depth. A `?` after a punctuation mark or at the start, as in
+/// `tracing::debug!(?err)`, is a sigil, not an early exit.
 fn tokens_have_early_exit(tokens: &proc_macro2::TokenStream) -> bool {
-    tokens.clone().into_iter().any(|token| match token {
-        proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?',
-        proc_macro2::TokenTree::Ident(ident) => ident == "return",
-        proc_macro2::TokenTree::Group(group) => tokens_have_early_exit(&group.stream()),
-        proc_macro2::TokenTree::Literal(_) => false,
+    let mut after_operand = false;
+    tokens.clone().into_iter().any(|token| {
+        let found = match &token {
+            proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?' && after_operand,
+            proc_macro2::TokenTree::Ident(ident) => ident == "return",
+            proc_macro2::TokenTree::Group(group) => tokens_have_early_exit(&group.stream()),
+            proc_macro2::TokenTree::Literal(_) => false,
+        };
+        after_operand = !matches!(token, proc_macro2::TokenTree::Punct(_));
+        found
     })
 }
 
