@@ -408,4 +408,26 @@ mod tests {
         // only once.
         assert_eq!(*error_times.lock().await, 1);
     }
+
+    #[test]
+    async fn test_retry_with_sleep_after_context() {
+        let backoff = ExponentialBuilder::default()
+            .with_min_delay(Duration::from_millis(1))
+            .with_max_times(2);
+
+        // `sleep` comes after `context` here; the context must survive it.
+        let (attempts, result) = {
+            |attempts: usize| async move {
+                let res: Result<usize> = Err(anyhow!("retryable"));
+                (attempts + 1, res)
+            }
+        }
+        .retry(backoff)
+        .context(0)
+        .sleep(|_: Duration| core::future::ready(()))
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(attempts, 3);
+    }
 }
