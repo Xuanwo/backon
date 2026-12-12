@@ -165,15 +165,16 @@ where
         self,
         sleep_fn: SN,
     ) -> RetryWithContext<B, T, E, Ctx, Fut, FutureFn, SN, RF, NF, AF> {
-        assert!(
-            matches!(self.state, State::Idle(None)),
-            "sleep must be set before context"
-        );
+        // The sleep future type changes with the sleeper, so only an idle retry can switch it.
+        // Keep the context if it was set first.
+        let State::Idle(ctx) = self.state else {
+            panic!("sleep must be set before the retry is polled");
+        };
 
         RetryWithContext {
             config: self.config.with_sleep(sleep_fn),
             future_fn: self.future_fn,
-            state: State::Idle(None),
+            state: State::Idle(ctx),
         }
     }
 
