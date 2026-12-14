@@ -56,7 +56,7 @@ async fn fetch_data() -> Result<String> {
 
 ### Context mode
 
-`context = true` is available for free functions and methods without receivers, and for methods that take ownership of their receiver. It cannot be combined with `&self` or `&mut self` methods; those cases must still use manual `RetryableWithContext` until dedicated support is added.
+`context = true` is available for free functions and methods without receivers. It cannot be combined with `self`, `&self` or `&mut self` methods; those cases must still use manual `RetryableWithContext` until dedicated support is added.
 
 ## Examples
 
@@ -67,6 +67,34 @@ Try the ready-to-run programs under [`examples/`](./examples) with `cargo run --
 - Methods that take `&mut self` or own `self` are currently rejected with a compile-time error; write manual retry loops for now.
 - The macro does not support arbitrary patterns in parameter position—each argument must bind to an identifier.
 - The generated code depends on the `backon` crate at runtime; ensure both crates are included in your workspace.
+- The body of a `#[backon(context = true)]` function can't use `?` or `return` directly, because each attempt has to hand the context back after the body runs. Scope early exits with `async { ... }.await`, or with `(|| { ... })()` in a blocking function:
+
+  ```rust
+  use std::num::ParseIntError;
+
+  use backon_macros::backon;
+
+  #[backon(context = true)]
+  async fn parse(value: String) -> Result<u32, ParseIntError> {
+      async {
+          let parsed = value.parse::<u32>()?;
+          Ok(parsed)
+      }
+      .await
+  }
+
+  #[backon(context = true)]
+  fn parse_blocking(value: String) -> Result<u32, ParseIntError> {
+      (|| {
+          if value.is_empty() {
+              return Ok(0);
+          }
+          value.parse()
+      })()
+  }
+  ```
+
+  Both can borrow the context, so the future may no longer be `Send`, and moving an argument and then assigning it again may not compile. For more complex cases, use `RetryableWithContext` by hand.
 
 ## License
 
