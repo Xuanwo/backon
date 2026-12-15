@@ -511,6 +511,61 @@ fn build_simple_chain(
     }))
 }
 
+/// Whether `body` can leave the function early: a `?` or `return` outside any
+/// nested closure, async block or item, which would only leave that.
+///
+/// Macro arguments are opaque, so a `return` or a `?` after an operand anywhere
+/// in a macro call counts.
+fn has_early_exit(body: &proc_macro2::TokenStream) -> bool {
+    match syn::parse2::<syn::Block>(body.clone()) {
+        Ok(block) => {
+            let mut finder = EarlyExitFinder(false);
+            syn::visit::Visit::visit_block(&mut finder, &block);
+            finder.0
+        }
+        Err(_) => tokens_have_early_exit(body),
+    }
+}
+
+struct EarlyExitFinder(bool);
+
+impl<'ast> syn::visit::Visit<'ast> for EarlyExitFinder {
+    fn visit_expr_return(&mut self, _: &'ast syn::ExprReturn) {
+        self.0 = true;
+    }
+
+    fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
+        self.0 = true;
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.0 |= tokens_have_early_exit(&mac.tokens);
+    }
+}
+
+/// Whether `tokens` contain a `return`, or a `?` right after an operand, at any
+/// depth. A `?` after a punctuation mark or at the start, as in
+/// `tracing::debug!(?err)`, is a sigil, not an early exit.
+fn tokens_have_early_exit(tokens: &proc_macro2::TokenStream) -> bool {
+    let mut after_operand = false;
+    tokens.clone().into_iter().any(|token| {
+        let found = match &token {
+            proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '?' && after_operand,
+            proc_macro2::TokenTree::Ident(ident) => ident == "return",
+            proc_macro2::TokenTree::Group(group) => tokens_have_early_exit(&group.stream()),
+            proc_macro2::TokenTree::Literal(_) => false,
+        };
+        after_operand = !matches!(token, proc_macro2::TokenTree::Punct(_));
+        found
+    })
+}
+
 fn build_with_context_chain(
     config: &ChainConfig,
     body: proc_macro2::TokenStream,
@@ -522,20 +577,36 @@ fn build_with_context_chain(
     let context_ty = &context.ty;
     let pattern = &context.pattern;
 
+    // A body with `?` or `return` runs in its own async block or closure, so
+    // that the early exit leaves the attempt, not the code that returns the
+    // context. Any other body is pasted in as is: an inner block would borrow
+    // or move the context parameters.
+    let early_exit = has_early_exit(&body);
+
     let mut chain = if config.is_async {
+        let result = if early_exit {
+            quote!(async #body.await)
+        } else {
+            body
+        };
         quote! {
             (|__backon_ctx: #context_ty| async move {
                 let #pattern = __backon_ctx;
-                let __backon_result = #body;
+                let __backon_result = #result;
                 (#return_context, __backon_result)
             })
             .retry(__backon_builder)
         }
     } else {
+        let result = if early_exit {
+            quote!((|| #body)())
+        } else {
+            body
+        };
         quote! {
             (|__backon_ctx: #context_ty| {
                 let #pattern = __backon_ctx;
-                let __backon_result = #body;
+                let __backon_result = #result;
                 (#return_context, __backon_result)
             })
             .retry(__backon_builder)
