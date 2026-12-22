@@ -68,6 +68,10 @@
 //!   manual `RetryableWithContext` until support lands.
 //! * Parameters must bind to identifiers; destructuring patterns are rejected.
 //! * `context = true` is unavailable for `&self` methods.
+//! * The body of a `context = true` function can't use `?` or `return` directly.
+//!   Scope early exits with `async { ... }.await` or `(|| { ... })()`. These can
+//!   borrow the context and affect `Send` or reassignment; for more complex
+//!   cases, use `RetryableWithContext` by hand.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
