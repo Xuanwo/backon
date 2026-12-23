@@ -27,6 +27,7 @@ For more examples, check out the [examples](https://docs.rs/backon/latest/backon
 use anyhow::Result;
 use backon::ExponentialBuilder;
 use backon::Retryable;
+use core::time::Duration;
 
 async fn fetch() -> Result<String> {
     Ok("hello, world!".to_string())
@@ -58,6 +59,7 @@ async fn main() -> Result<()> {
 use anyhow::Result;
 use backon::BlockingRetryable;
 use backon::ExponentialBuilder;
+use core::time::Duration;
 
 fn fetch() -> Result<String> {
     Ok("hello, world!".to_string())
