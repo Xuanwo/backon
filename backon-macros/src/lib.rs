@@ -526,10 +526,13 @@ fn build_with_context_chain(
     let context_ty = &context.ty;
     let pattern = &context.pattern;
 
+    // The type goes on the `let`, not on the closure parameter: there, an elided
+    // lifetime would be a new one for each call, and the context that is handed
+    // back could not have the type of the one that came in.
     let mut chain = if config.is_async {
         quote! {
-            (|__backon_ctx: #context_ty| async move {
-                let #pattern = __backon_ctx;
+            (|__backon_ctx| async move {
+                let #pattern: #context_ty = __backon_ctx;
                 let __backon_result = #body;
                 (#return_context, __backon_result)
             })
@@ -537,8 +540,8 @@ fn build_with_context_chain(
         }
     } else {
         quote! {
-            (|__backon_ctx: #context_ty| {
-                let #pattern = __backon_ctx;
+            (|__backon_ctx| {
+                let #pattern: #context_ty = __backon_ctx;
                 let __backon_result = #body;
                 (#return_context, __backon_result)
             })
