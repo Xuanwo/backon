@@ -80,6 +80,11 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Error, FnArg, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token};
 
+// Compiles the README examples as doc tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 /// Attribute for turning a function into a retried one using backon retry APIs.
 #[proc_macro_attribute]
 pub fn backon(args: TokenStream, input: TokenStream) -> TokenStream {
