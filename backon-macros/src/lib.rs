@@ -78,7 +78,9 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, FnArg, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token};
+use syn::{
+    Error, FnArg, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token, Visibility,
+};
 
 // Compiles the README examples as doc tests.
 #[cfg(doctest)]
@@ -137,6 +139,8 @@ fn expand_method(args: &BackonArgs, method: ImplItemFn) -> syn::Result<TokenStre
     helper.attrs.retain(|attr| !attr.path().is_ident("backon"));
     let helper_ident = format_ident!("__backon_{}_inner", helper.sig.ident);
     helper.sig.ident = helper_ident.clone();
+    // Only the wrapper calls the helper, so keep it out of the public API.
+    helper.vis = Visibility::Inherited;
 
     let mut wrapper = method;
     wrapper.attrs.retain(|attr| !attr.path().is_ident("backon"));
