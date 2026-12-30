@@ -79,7 +79,8 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
-    Error, FnArg, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token, Visibility,
+    Error, FnArg, GenericParam, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token,
+    Visibility,
 };
 
 // Compiles the README examples as doc tests.
@@ -186,10 +187,23 @@ fn expand_method(args: &BackonArgs, method: ImplItemFn) -> syn::Result<TokenStre
         quote!(#receiver_tokens, #(#arg_idents),*)
     };
 
+    // Generic arguments can't be inferred when only the body of the method uses them.
+    let generic_args = wrapper
+        .sig
+        .generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            GenericParam::Type(param) => Some(&param.ident),
+            GenericParam::Const(param) => Some(&param.ident),
+            GenericParam::Lifetime(_) => None,
+        });
+    let helper_path = quote!(Self::#helper_ident::<#(#generic_args),*>);
+
     let helper_call = if wrapper.sig.asyncness.is_some() {
-        quote!(Self::#helper_ident(#helper_args).await)
+        quote!(#helper_path(#helper_args).await)
     } else {
-        quote!(Self::#helper_ident(#helper_args))
+        quote!(#helper_path(#helper_args))
     };
 
     let body_tokens = quote!({ #helper_call });

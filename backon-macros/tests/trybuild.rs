@@ -6,6 +6,7 @@ fn trybuild_suite() {
     t.pass("tests/cases/pass_context.rs");
     t.pass("tests/cases/pass_context_reference.rs");
     t.pass("tests/cases/pass_method_self.rs");
+    t.pass("tests/cases/pass_method_generic.rs");
     t.compile_fail("tests/cases/fail_adjust_blocking.rs");
     t.compile_fail("tests/cases/fail_adjust_context.rs");
     t.compile_fail("tests/cases/fail_context_ident.rs");
