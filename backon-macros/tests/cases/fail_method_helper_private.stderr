@@ -1,8 +1,0 @@
-error[E0624]: method `__backon_fetch_inner` is private
-  --> tests/cases/fail_method_helper_private.rs:17:20
-   |
- 8 |         pub fn fetch(&self) -> Result<(), ()> {
-   |             --------------------------------- private method defined here
-...
-17 |     let _ = client.__backon_fetch_inner();
-   |                    ^^^^^^^^^^^^^^^^^^^^ private method

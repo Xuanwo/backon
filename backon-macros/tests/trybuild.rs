@@ -12,5 +12,4 @@ fn trybuild_suite() {
     t.compile_fail("tests/cases/fail_method_self_context.rs");
     t.compile_fail("tests/cases/fail_method_mut_context.rs");
     t.compile_fail("tests/cases/fail_context_value_self.rs");
-    t.compile_fail("tests/cases/fail_method_helper_private.rs");
 }

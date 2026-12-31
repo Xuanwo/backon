@@ -88,6 +88,32 @@ use syn::{
 struct ReadmeDoctests;
 
 /// Attribute for turning a function into a retried one using backon retry APIs.
+///
+/// For a method taking `&self`, the generated helper method is private to the
+/// module where the method is defined:
+///
+/// ```compile_fail,E0624
+/// use backon_macros::backon;
+///
+/// mod client {
+///     use backon_macros::backon;
+///
+///     pub struct Client;
+///
+///     impl Client {
+///         #[backon]
+///         pub fn fetch(&self) -> Result<(), ()> {
+///             Ok(())
+///         }
+///     }
+/// }
+///
+/// fn main() {
+///     let client = client::Client;
+///     let _ = client.fetch();
+///     let _ = client.__backon_fetch_inner();
+/// }
+/// ```
 #[proc_macro_attribute]
 pub fn backon(args: TokenStream, input: TokenStream) -> TokenStream {
     match expand_backon(args, input) {
