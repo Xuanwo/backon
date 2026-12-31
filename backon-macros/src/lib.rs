@@ -79,8 +79,8 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
-    Error, FnArg, GenericParam, Ident, ImplItemFn, ItemFn, LitBool, Pat, Path, Signature, Token,
-    Visibility,
+    ConstParam, Error, FnArg, GenericParam, Generics, Ident, ImplItemFn, ItemFn, LitBool, Pat,
+    Path, Signature, Token, TypeParam, Visibility,
 };
 
 // Compiles the README examples as doc tests.
@@ -187,25 +187,8 @@ fn expand_method(args: &BackonArgs, method: ImplItemFn) -> syn::Result<TokenStre
         quote!(#receiver_tokens, #(#arg_idents),*)
     };
 
-    // Generic arguments can't be inferred when only the body of the method uses them.
-    let generic_args = wrapper
-        .sig
-        .generics
-        .params
-        .iter()
-        .filter_map(|param| match param {
-            GenericParam::Type(param) => {
-                let ident = &param.ident;
-                Some(quote!(#ident))
-            }
-            // Without braces, a type with the same name would be used instead.
-            GenericParam::Const(param) => {
-                let ident = &param.ident;
-                Some(quote!({ #ident }))
-            }
-            GenericParam::Lifetime(_) => None,
-        });
-    let helper_path = quote!(Self::#helper_ident::<#(#generic_args),*>);
+    let generic_args = helper_generic_args(&wrapper.sig.generics);
+    let helper_path = quote!(Self::#helper_ident #generic_args);
 
     let helper_call = if wrapper.sig.asyncness.is_some() {
         quote!(#helper_path(#helper_args).await)
@@ -299,6 +282,31 @@ fn ensure_path_unset(already: bool, span: proc_macro2::Span) -> syn::Result<()> 
     } else {
         Ok(())
     }
+}
+
+/// Returns the generic arguments for the call to the method helper, such as `::<T, { N }>`.
+///
+/// They can't be inferred when only the body of the method uses them.
+fn helper_generic_args(generics: &Generics) -> Option<proc_macro2::TokenStream> {
+    let mut args = Vec::new();
+    for param in &generics.params {
+        let (attrs, arg) = match param {
+            GenericParam::Type(TypeParam { attrs, ident, .. }) => (attrs, quote!(#ident)),
+            // Without braces, a type with the same name would be used instead.
+            GenericParam::Const(ConstParam { attrs, ident, .. }) => (attrs, quote!({ #ident })),
+            GenericParam::Lifetime(_) => continue,
+        };
+        // A `cfg` may remove the parameter, and arguments can't have a `cfg` of their own,
+        // so leave all of them to inference.
+        if attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+        {
+            return None;
+        }
+        args.push(arg);
+    }
+    Some(quote!(::<#(#args),*>))
 }
 
 fn collect_arg_idents(sig: &Signature) -> syn::Result<Vec<Ident>> {
