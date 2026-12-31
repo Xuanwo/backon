@@ -194,8 +194,15 @@ fn expand_method(args: &BackonArgs, method: ImplItemFn) -> syn::Result<TokenStre
         .params
         .iter()
         .filter_map(|param| match param {
-            GenericParam::Type(param) => Some(&param.ident),
-            GenericParam::Const(param) => Some(&param.ident),
+            GenericParam::Type(param) => {
+                let ident = &param.ident;
+                Some(quote!(#ident))
+            }
+            // Without braces, a type with the same name would be used instead.
+            GenericParam::Const(param) => {
+                let ident = &param.ident;
+                Some(quote!({ #ident }))
+            }
             GenericParam::Lifetime(_) => None,
         });
     let helper_path = quote!(Self::#helper_ident::<#(#generic_args),*>);
